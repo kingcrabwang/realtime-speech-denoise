@@ -18,7 +18,7 @@
 Input PCM -> [HPF] -> [分帧加窗 STFT] -> [VAD + 降噪 NS] -> [IFFT 重叠相加] -> [AGC] -> Output PCM
 
 ## 4. 里程碑验收标准 (Definition of Done)
-- [ ] M1 (Python): STFT + IFFT 无降噪直通，输入输出重建误差 < 1e-6
-- [ ] M1 (Python): 加入基础降噪和 AGC 后，语谱图背景底噪明显变浅，人声清晰可辨
+- [已完成] M1 (Python): STFT + IFFT 无降噪直通，输入输出重建误差 < 1e-6
+- [已完成] M1 (Python): 加入基础降噪和 AGC 后，语谱图背景底噪明显变浅，人声清晰可辨
 - [ ] M2 (C/C++): 逐帧流式处理，Process() 内零 malloc/new，无内存泄漏
 - [ ] M2 (C/C++): 处理同一条 WAV，与 Python 输出的对齐误差在可接受范围内
