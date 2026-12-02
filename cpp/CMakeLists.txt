@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(RealtimeDenoise LANGUAGES CXX)
+project(RealtimeDenoise LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,9 +11,12 @@ add_link_options(-fsanitize=address,undefined)
 add_executable(denoise_cli
     src/main.cpp
     src/audio_engine.cpp
+    third_party/kissfft/kiss_fft.c
+    third_party/kissfft/kiss_fftr.c
 )
 
 target_include_directories(denoise_cli PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/kissfft
 )

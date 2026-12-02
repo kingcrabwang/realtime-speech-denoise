@@ -47,8 +47,7 @@ int main(){
     format.sampleRate = ENGINE_SAMPLE_RATE;
     format.bitsPerSample = 16;
 
-
-    if(!(drwav_init_file_write(&wav_out, "data/cpp_bypass.wav", &format, nullptr))){
+    if(!(drwav_init_file_write(&wav_out, "data/cpp_stft_bypass.wav", &format, nullptr))){
         printf("Failed to write WAV file!\n");
         drwav_free(data, nullptr);
         return -1;
@@ -56,10 +55,10 @@ int main(){
 
     drwav_write_pcm_frames(&wav_out, totalFrames, out_buf.data());
     drwav_uninit(&wav_out);
+    engine_deinit(&eng);
 
     // 6. 释放 dr_wav 读取时申请的内存
     drwav_free(data, nullptr);
-    printf("Done! Saved to data/cpp_bypass.wav\n");
+    printf("Done! Saved to data/cpp_stft_bypass.wav\n");
     return 0;
-
 }
