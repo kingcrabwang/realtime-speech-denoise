@@ -47,9 +47,10 @@ int main(){
     format.sampleRate = ENGINE_SAMPLE_RATE;
     format.bitsPerSample = 16;
 
-    if(!(drwav_init_file_write(&wav_out, "data/cpp_stft_bypass.wav", &format, nullptr))){
+    if(!(drwav_init_file_write(&wav_out, "data/cpp_denoised.wav", &format, nullptr))){
         printf("Failed to write WAV file!\n");
         drwav_free(data, nullptr);
+        engine_deinit(&eng);
         return -1;
     }
 
@@ -59,6 +60,6 @@ int main(){
 
     // 6. 释放 dr_wav 读取时申请的内存
     drwav_free(data, nullptr);
-    printf("Done! Saved to data/cpp_stft_bypass.wav\n");
+    printf("Done! Saved to data/cpp_denoised.wav\n");
     return 0;
 }
