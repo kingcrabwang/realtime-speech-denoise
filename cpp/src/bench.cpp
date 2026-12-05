@@ -12,7 +12,7 @@ int main(){
         in_pcm[i] = (int16_t)(5000.0f * sinf(2.0f * 3.1415926f * 440.0f * i / 16000.0f));
     }
     AudioEngine eng;
-    engine_init(&eng);
+    if (engine_init(&eng, NS_METHOD_MCRA_DD) != 0) return -1;
     for (int i = 0; i < 1000; i++) {
         engine_process_frame(&eng, in_pcm, out_pcm);
     }

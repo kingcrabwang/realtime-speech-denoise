@@ -13,27 +13,26 @@ if(ENABLE_ASAN)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_executable(denoise_cli
-    src/main.cpp
+add_library(audio_engine STATIC
     src/audio_engine.cpp
+    src/ns_module.cpp
     third_party/kissfft/kiss_fft.c
     third_party/kissfft/kiss_fftr.c
 )
 
+add_executable(denoise_cli
+    src/main.cpp
+)
+target_include_directories(denoise_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+target_link_libraries(denoise_cli PRIVATE audio_engine)
+
 add_executable(bench_cli 
     src/bench.cpp 
-    src/audio_engine.cpp 
-    third_party/kissfft/kiss_fft.c 
-    third_party/kissfft/kiss_fftr.c
 )
+target_link_libraries(bench_cli PRIVATE audio_engine)
 
-target_include_directories(denoise_cli PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/kissfft
-)
-
-target_include_directories(bench_cli PRIVATE
+target_include_directories(audio_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/kissfft
 )
+

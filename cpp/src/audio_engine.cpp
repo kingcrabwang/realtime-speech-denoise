@@ -1,18 +1,21 @@
 #include "audio_engine.h"
 
-void engine_init(AudioEngine* eng){
+int engine_init(AudioEngine* eng,NsMethod method){
     memset(eng, 0, sizeof(AudioEngine));//全体清零，确保不会存在残留随机数字
     eng->agc_gain = 1.0f;
-    for (int i = 0; i < ENGINE_NUM_BINS; i++){
-        eng->prev_gain[i] = 0.1f;
-    }
+    ns_init(&eng->ns, method);
 
     eng->fft_cfg = kiss_fftr_alloc(ENGINE_FFT_SIZE, 0, nullptr, nullptr);
     eng->ifft_cfg = kiss_fftr_alloc(ENGINE_FFT_SIZE, 1, nullptr, nullptr);
+    if (eng->fft_cfg == nullptr || eng->ifft_cfg == nullptr) {
+        engine_deinit(eng);
+        return -1;
+    }
     for (int i = 0; i < ENGINE_FRAME_SIZE; i++){
         float w = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * i / ENGINE_FRAME_SIZE);
         eng->win[i] = sqrtf(w);
     }
+    return 0;
 }
 
 void engine_deinit(AudioEngine* eng){
@@ -33,56 +36,6 @@ float engine_apply_hpf(AudioEngine* eng, float hpf_in, float r){
     return hpf_out;
 }
 
-void engine_apply_wiener_filter(AudioEngine* eng){
-    double px_sum = 0.0;
-    float px[ENGINE_NUM_BINS];
-    float noise_sum = 0.0f;
-    float snr_ratio;
-    const float alpha = 1.05f;
-    const float gain_min = 0.10f;
-    float px_smooth;
-    float gain_raw;
-    float gain;
-
-    for(int k = 0; k < ENGINE_NUM_BINS; k++){
-        px[k] = eng->freq_out[k].i * eng->freq_out[k].i + eng->freq_out[k].r * eng->freq_out[k].r;
-        px_sum += px[k];
-        noise_sum += eng->noise_psd[k];
-    }
-    
-
-    if(eng->frame_count <= 5){
-        for (int k = 0; k < ENGINE_NUM_BINS; k++){
-            eng->freq_out[k].r *= 0.10f;
-            eng->freq_out[k].i *= 0.10f;
-            if (eng->frame_count >= 1){
-                eng->noise_psd[k] += px[k];
-                eng->prev_px[k] = px[k];
-                if (eng->frame_count == 5){
-                    eng->noise_psd[k] /= 5.0f;           
-                }
-            }  
-        }
-        return;//前5帧不参与降噪
-    }
-    snr_ratio = (float)(px_sum / ENGINE_NUM_BINS) / (noise_sum / ENGINE_NUM_BINS+ 1e-10f);
-
-    for (int k = 0; k < ENGINE_NUM_BINS; k++){
-
-        if(snr_ratio < 2.0f){
-            eng->noise_psd[k] = 0.95f * eng->noise_psd[k] + 0.05f * px[k];
-        }
-        px_smooth = 0.5f * eng->prev_px[k] + 0.5 * px[k];//对功率谱平滑
-        gain_raw = (px_smooth - alpha * eng->noise_psd[k]) / (px_smooth + 1e-10f);
-        if (gain_raw < gain_min) gain_raw = gain_min;
-        eng->prev_px[k] = px[k];
-        gain = 0.7f * eng->prev_gain[k] + 0.3f * gain_raw;
-        eng->prev_gain[k] = gain;
-        eng->freq_out[k].i *= gain;
-        eng->freq_out[k].r *= gain;
-    } 
-}
-
 void engine_apply_agc(AudioEngine* eng){
     float sum_sq = 0.0f;
     float rms;
@@ -91,14 +44,14 @@ void engine_apply_agc(AudioEngine* eng){
         sum_sq += eng->ola_buf[i] * eng->ola_buf[i];
     }
     rms = sqrtf(sum_sq / ENGINE_HOP_SIZE + 1e-10f);
-    if (rms > 0.02f){
+    if (rms > 0.005f){
         desired_gain = 0.15f / rms;
         if (desired_gain < 0.25f) desired_gain = 0.25f;
         if (desired_gain > 4.0f) desired_gain = 4.0f;
     }
     else 
         desired_gain = 1.0f;
-    eng->agc_gain = 0.9f * eng->agc_gain + 0.1f * desired_gain;
+    eng->agc_gain = 0.96f * eng->agc_gain + 0.04f * desired_gain;
 
 }
 
@@ -114,7 +67,7 @@ void engine_process_frame(AudioEngine* eng, const int16_t* in_pcm, int16_t* out_
 
     kiss_fftr(eng->fft_cfg,eng->fft_in,eng->freq_out);
 
-    engine_apply_wiener_filter(eng);
+    ns_process(&eng->ns, eng->freq_out, eng->frame_count);
 
     kiss_fftri(eng->ifft_cfg, eng->freq_out, eng->time_out);
 

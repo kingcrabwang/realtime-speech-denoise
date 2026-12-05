@@ -6,13 +6,19 @@
 #include "dr_wav.h"
 #include "audio_engine.h"
 
-int main(){
+int main(int argc, char* argv[]){
+    const char* in_path  = (argc >= 2) ? argv[1] : "data/test_noisy.wav";
+    const char* out_path = (argc >= 3) ? argv[2] : "data/cpp_denoised.wav";
+    NsMethod method = NS_METHOD_MCRA_DD;
+    if (argc >= 4 && strcmp(argv[3], "wiener") == 0) {
+        method = NS_METHOD_WIENER;
+    }
     // 1. 读取输入 WAV
     unsigned int channels = 0;
     unsigned int sampleRate = 0;
     drwav_uint64 totalFrames = 0;
 
-    drwav_int16* data = drwav_open_file_and_read_pcm_frames_s16("data/test_noisy.wav", &channels, &sampleRate, &totalFrames, nullptr);
+    drwav_int16* data = drwav_open_file_and_read_pcm_frames_s16(in_path, &channels, &sampleRate, &totalFrames, nullptr);
 
     if (data == nullptr){
         printf("Failed to open WAV file!\n");
@@ -31,12 +37,16 @@ int main(){
 
     // 4. 初始化引擎并逐帧处理（每次推进 160 个采样点）
     AudioEngine eng;
-    engine_init(&eng);
+    if (engine_init(&eng, method) != 0) {
+        printf("Failed to init audio engine!\n");
+        drwav_free(data, nullptr);
+        return -1;
+    }
     
     for (drwav_uint64  i =0; i + ENGINE_HOP_SIZE <= totalFrames; i += ENGINE_HOP_SIZE){
         engine_process_frame(&eng, &data[i], &out_buf[i]);
     }
-    printf("Processed %d frames.\n", eng.frame_count);
+    printf("Processed %llu frames.\n", (unsigned long long)eng.frame_count);
 
     // 5. 写出处理后的 WAV 文件
     drwav wav_out;
@@ -47,7 +57,7 @@ int main(){
     format.sampleRate = ENGINE_SAMPLE_RATE;
     format.bitsPerSample = 16;
 
-    if(!(drwav_init_file_write(&wav_out, "data/cpp_denoised.wav", &format, nullptr))){
+    if(!(drwav_init_file_write(&wav_out, out_path, &format, nullptr))){
         printf("Failed to write WAV file!\n");
         drwav_free(data, nullptr);
         engine_deinit(&eng);
@@ -60,6 +70,6 @@ int main(){
 
     // 6. 释放 dr_wav 读取时申请的内存
     drwav_free(data, nullptr);
-    printf("Done! Saved to data/cpp_denoised.wav\n");
+    printf("Done! Saved to %s\n", out_path);
     return 0;
 }
