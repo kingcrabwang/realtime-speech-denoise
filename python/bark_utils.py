@@ -20,6 +20,32 @@ def build_bark_filterbank(n_bands=20, n_fft=512, fs=16000):
                 break
     return fb,freq
 
+def compute_band_energy(sig, fb, n_fft=512, frame_len=320, hop_len=160):
+    """输入 1 维波形，一次性返回所有帧的复数频谱 specs (T, 257) 和 20 维频带能量 E_band (T, 20)"""
+    w = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(frame_len) / frame_len)
+    win = np.sqrt(w)
+
+    # 切出所有帧，摞成 (T, 320)
+    frames = np.stack([sig[s:s + frame_len] for s in range(0, len(sig) - frame_len + 1, hop_len)])
+    specs = np.fft.rfft(frames * win, n=n_fft, axis=1)  # (T, 257)
+    P = np.abs(specs) ** 2                              # (T, 257)
+    E_band = P @ fb.T                                   # (T, 20)
+    return specs, E_band
+
+
+def extract_band_features(E_band):
+    """把 (T, 20) 频带能量转成归一化对数能量 + 一阶差分，输出 (T, 40) float32 特征"""
+    # 1. 取 log10 压缩动态范围，再粗略缩放到 [-2, +2] 附近（对神经网络最友好的区间）
+    log_norm = (np.log10(E_band + 1e-8) + 3.0) / 3.0
+
+    # 2. 计算相邻帧的变化率 delta（第 0 帧没有上一帧，差分设为 0）
+    delta = np.zeros_like(log_norm)
+    delta[1:] = log_norm[1:] - log_norm[:-1]
+
+    # 3. 拼成 40 维，并强制转成 float32 喂给 PyTorch
+    feats = np.concatenate([log_norm, delta], axis=-1).astype(np.float32)
+    return feats
+
 if __name__ == "__main__":
     fb,freq = build_bark_filterbank(n_bands=20, n_fft=512, fs=16000)
     print("bark对应频率:",freq)

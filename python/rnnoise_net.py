@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 class TinyRNNoise(nn.Module):
-    def __init__(self, input_dim = 40,hidden_dim = 32,num_bands = 20):
+    def __init__(self, input_dim = 40,hidden_dim = 64,num_bands = 20):
         super().__init__()
         #1、定义输入全连接层和激活函数
         self.fc_in = nn.Linear(input_dim, hidden_dim)

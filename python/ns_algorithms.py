@@ -1,4 +1,7 @@
 import numpy as np
+import torch
+import bark_utils
+from rnnoise_net import TinyRNNoise
 
 def denoise_v1_wiener(sig):
     noise_psd = np.zeros(257, dtype=np.float32)
@@ -69,4 +72,35 @@ def denoise_v2_mcra_dd(sig):
         spec_denoise = spec*gain
         frame1 = np.fft.irfft(spec_denoise,n=512)
         out[start:start+320] += frame1[:320]*win
+    return out
+
+def denoise_v3_rnnoise(sig, ckpt_path="checkpoints/tiny_rnnoise.pt"):
+    # 1. 准备 Bark 滤波器组与加载训练好的模型
+    fb, _ = bark_utils.build_bark_filterbank(n_bands=20, n_fft=512, fs=16000)
+    model = TinyRNNoise()
+    model.load_state_dict(torch.load(ckpt_path, map_location="cpu", weights_only=True))
+    model.eval()
+
+    # 2. STFT + 20 维能量 + 40 维特征
+    specs, E_noisy = bark_utils.compute_band_energy(sig, fb)
+    feats = bark_utils.extract_band_features(E_noisy)  # (T, 40)
+
+    # 3. 神经网络推理，预测 20 个频带增益（注意全程不需要 clean!）
+    with torch.no_grad():
+        x = torch.from_numpy(feats).unsqueeze(0)        # (1, T, 40)
+        g_band, _ = model(x)                            # (1, T, 20)
+        g_band = g_band.squeeze(0).numpy()              # (T, 20)
+
+    # 4. 加一点最小增益兜底（比如 0.05，防止背景被切得像真空一样发闷），再展开成 257 维
+    g_band = np.maximum(g_band, 0.05)
+    g_bin = g_band @ fb                                 # (T, 257)
+    specs_hat = specs * g_bin
+
+    # 5. IFFT + 合成窗 + OLA 重叠相加还原波形
+    w = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(320) / 320)
+    win = np.sqrt(w)
+    out = np.zeros_like(sig)
+    for t, start in enumerate(range(0, len(sig) - 320 + 1, 160)):
+        frame_out = np.fft.irfft(specs_hat[t], n=512)
+        out[start:start + 320] += frame_out[:320] * win
     return out
