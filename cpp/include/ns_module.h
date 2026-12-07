@@ -20,7 +20,8 @@
 
 typedef enum{
     NS_METHOD_WIENER  = 0, // v0.1: 能量 VAD + 平滑维纳
-    NS_METHOD_MCRA_DD = 1  // v0.2: MCRA 最小值追踪 + DD 先验维纳
+    NS_METHOD_MCRA_DD = 1, // v0.2: MCRA 最小值追踪 + DD 先验维纳
+    NS_METHOD_RNNOISE = 2
 }NsMethod; //模式开关枚举
 
 typedef struct{
@@ -32,6 +33,9 @@ typedef struct{
 
     float s_pow[ENGINE_NUM_BINS];
     float s_min[ENGINE_NUM_BINS];
+
+    float rnnoise_prev_log[20];
+    float rnnoise_h[64];
 }NsState;
 
 

@@ -119,3 +119,35 @@
 ### 4. C++ 插件化架构与 CMake 静态库工程化
 - **算法槽位解耦**：抽出独立 `ns_module.h/.cpp`（`NsMethod` 枚举 + `NsState` 结构体），`AudioEngine` 只需持有 `NsState` 并调用统一 `ns_process(...)`，实现降噪算法的热插拔替换。
 - **CMake 静态库与 CLI 参数化**：使用 `add_library(audio_engine STATIC ...)` 配合 `PUBLIC` 头文件路径消除多目标重复编译；`main(int argc, char* argv[])` 接入命令行参数实现免重编译切换音频与模式；坚持用 `-Wall -Wextra` 捕获未传参（`unused variable`）及 `uint64_t` 格式化警告（`%llu`）。
+
+
+---
+
+## 五、 v0.3 进阶：Tiny-RNNoise 轻量神经网络、Colab 训练与 Zero-malloc C++ 部署
+
+### 1. 20 频带 Bark 滤波器组与 Oracle 上限验证
+- **为什么压缩成 20 个 Bark 频带**：257 个 FFT 频点在神经网络里维度偏高且高频冗余大；利用分段线性插值 `(1 - t, t)` 构造 `(20, 257)` 的 `fb` 矩阵：
+  - `fb @ px`（`257 -> 20`）：将频点功率打包成 20 个 Bark 频带能量，且**每列求和严格等于 `1.0`**，保证**能量守恒**；
+  - `fb.T @ g_band`（`20 -> 257`）：将模型输出的 20 个频带增益插值铺回 257 个细频点，且**全 `1` 输入严格输出全 `1`**（原声无损直通）。
+- **先测理论天花板再训练（Oracle 测试）**：利用已知的 `clean` 和 `noise` 算出理想幅度比率掩蔽 $g_{\text{IRM}} = \sqrt{\frac{E_{\text{clean}}}{E_{\text{clean}} + E_{\text{noise}} + 10^{-12}}}$（开根号是因为能量比要换算成乘在复数频谱上的**振幅比**）。在最难的 `fileid_147` 多人嘈杂声上，仅 20 维 Oracle 上限就达到 `PESQ 2.276 / STOI 0.966 / SI-SDR 12.11 dB`，确认方案可行。
+
+### 2. PyTorch 模型设计与训练实战经验
+- **`nn.Module` 的分工**：`__init__` 只负责声明各层"管子宽度"（`40 -> 64 -> 64 -> 20`），真正的输入数据和输出全在 `forward(x, h=None)` 里；加 `batch_first=True` 让输入张量按 `(B, T, C)` 排列，但 `GRU` 返回的隐藏状态 `h` 形状依然是 `(1, B, H)`。
+- **特征工程（40 维）**：`log_norm = (log10(E + 1e-8) + 3.0) / 3.0`（压缩动态范围并落入 `Tanh` 敏感区间）+ 一阶差分 `delta`（第 0 帧补 `0`），强制转 `.astype(np.float32)` 对齐 PyTorch 默认精度。
+- **Colab L4 GPU 与训练调优**：
+  - 本地 32 维 / 合成噪声只拿到 `Val Loss = 0.064`，存在**欠训练**和**Domain Gap**（公式捏的噪声与真实 DNS 录音差异大）；
+  - 切到 Colab L4 GPU 拉取 `interspeech2020/master` 分支 120 条真实语音 + 120 条真实 DNS 噪声、加宽到 64 维、改用对残余底噪更敏感的**平方根压缩损失** `(sqrt(pred) - sqrt(target))^2` + `CosineAnnealingLR` 余弦退火学习率，最终在 `fileid_19` 上将 PESQ 从 `1.600` 推高到 **`1.900`**、SI-SDR 提升至 **`6.86 dB`**。
+  - **系统瓶颈认知**：即使用 L4 GPU，若每轮在 CPU 上用 NumPy 现切现算 800 段 STFT，GPU 大部分时间都在等 CPU 喂数据（Data Bottleneck）。
+- **20 频带架构的物理边界（为 v0.4 铺路）**：由于砍掉了原版 RNNoise 的**基音周期（Pitch）谐波梳状滤波**与多层协同，且 20 个宽频带无法切开同频段的多人声重叠（`babble`），后续 v0.4 可借助 Colab L4 升级至 **GTCRN**（ERB 129 频带 + 分组卷积 + 双路径 RNN + CRM 复数掩蔽）并采用 **ONNX Runtime** 部署。
+
+### 3. PyTorch `nn.GRU` 导出与纯 C++ 手写推理防忘铁律
+- **PyTorch `nn.GRU` 内部两大坑（`export_weights.py` 已做 `1.79e-07` 对账）**：
+  1. 权重拼接顺序固定为 **`[r, z, n]`**（`0..H-1` 重置门、`H..2H-1` 更新门、`2H..3H-1` 候选记忆），切勿按其他框架习惯写成 `[z, r, n]`；
+  2. $n_t = \tanh(W_{in} x_t + b_{in} + r_t \odot (W_{hn} h_{t-1} + b_{hn}))$（$r_t$ 乘的是含 $b_{hn}$ 的整个括号），且 $h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$（$z_t$ 越大越保留旧记忆）。
+- **C++ 双重 `for` 循环万能口诀**：
+  > **算谁谁在外，权重表下标永远是 `W[输出][输入]`**。
+  - 例：`20 -> 257` 展开还原 `g_bin` 时，要算 257 个频点，因此 **`k` 在外层、`b` 在内层**，但查表仍是 `RNNOISE_BARK_FB[b][k] * g_band[b]`；且必须先把 20 个 `g_band` 全算完，再另起循环铺回 257 频点（切忌嵌套在 `b` 循环内连乘）。
+- **C++ 流式首帧与静态内存纪律**：
+  - `rnnoise_weights.h` 只包含在 `ns_module.cpp` 中，绝不放进 `ns_module.h` 避免多编译单元重复拷贝；
+  - 第 0 帧不能像 `MCRA` 一样直接 `return`，必须正常跑完神经网络并保存 `rnnoise_prev_log`（仅在 `frame_count == 0` 时令 `delta = 0.0f`），否则第 1 帧差分跳变且 GRU 记忆错位一帧；
+  - 校验 C++ 与 Python 波形对齐时，必须把 C++ 输出左移 **`160` 采样点**（10ms 算法滑窗延迟）再算相关系数与 `SI-SDR`。

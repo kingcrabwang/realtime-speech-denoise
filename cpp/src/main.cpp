@@ -13,6 +13,9 @@ int main(int argc, char* argv[]){
     if (argc >= 4 && strcmp(argv[3], "wiener") == 0) {
         method = NS_METHOD_WIENER;
     }
+    else if (argc >= 4 && strcmp(argv[3], "rnnoise") == 0) {
+        method = NS_METHOD_RNNOISE;
+    }
     // 1. 读取输入 WAV
     unsigned int channels = 0;
     unsigned int sampleRate = 0;
